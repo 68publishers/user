@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SixtyEightPublishers\User\Tests\ForgotPassword\Entity;
 
 use Tester\Assert;
+use Nette\Http\Request;
+use Nette\Http\UrlScript;
 use SixtyEightPublishers\User\ForgotPassword\Entity\DeviceInfo;
 
 require __DIR__ . '/../../bootstrap.php';
@@ -39,10 +41,25 @@ test('The remote address and the User-Agent are used', static function (): void 
 	Assert::contains('Chrome', $deviceInfo->getUserAgent());
 });
 
-test('The first address of X-Forwarded-For is used', static function (): void {
-	$deviceInfo = fill(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.7, 10.0.0.2, 10.0.0.3']);
+test('Headers of the client are not used without the request', static function (): void {
+	$deviceInfo = fill(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.7', 'HTTP_CLIENT_IP' => '198.51.100.1']);
+
+	Assert::same('10.0.0.1', $deviceInfo->getIp());
+});
+
+test('The remote address and the User-Agent of the request are used', static function (): void {
+	fill(['REMOTE_ADDR' => '10.0.0.1', 'HTTP_CLIENT_IP' => '198.51.100.1', 'HTTP_USER_AGENT' => CHROME_ON_LINUX]);
+
+	# Nette resolves the client address behind a trusted proxy, the request carries it as the remote address
+	$deviceInfo = new DeviceInfo();
+	$deviceInfo->fill(new Request(new UrlScript('http://localhost/'), headers: ['User-Agent' => SAFARI_ON_IPHONE], remoteAddress: '203.0.113.7'));
 
 	Assert::same('203.0.113.7', $deviceInfo->getIp());
+	Assert::contains('Safari', $deviceInfo->getUserAgent());
+
+	$deviceInfo->fill(new Request(new UrlScript('http://localhost/')));
+
+	Assert::same('', $deviceInfo->getIp());
 });
 
 test('Every call detects the current User-Agent', static function (): void {

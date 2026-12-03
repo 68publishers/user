@@ -30,6 +30,12 @@ or use `Nettrine\ORM\DI\OrmAttributesExtension` of `nettrine/orm` (the bridge op
 
 ## Upgrade
 
+### From 0.6 to 0.7
+
+- Every signed-in user is signed out once after the upgrade: the session keeps the fingerprint of the credentials now (see [Sessions and access](#sessions-and-access)), sessions without it are not accepted.
+- `DeviceInfo` of password requests stores the remote address of the request (`Nette\Http\IRequest::getRemoteAddress()`), not `Client-IP` or the first address of `X-Forwarded-For`. Set the trusted proxies (`http: proxy:`) to store the address of the client behind a proxy.
+- `PasswordRequestFactory`, `PasswordRequestManager` and `Authenticator` have new optional constructor arguments (the HTTP request, the password hash strategy), they are autowired.
+
 ### From 0.5 to 0.6
 
 - The minimal PHP version is 8.3.
@@ -43,6 +49,30 @@ or use `Nettrine\ORM\DI\OrmAttributesExtension` of `nettrine/orm` (the bridge op
 
 ```php
 // @todo
+```
+
+### Sessions and access
+
+The session keeps the ID of the user and a fingerprint of the credentials (the username and the hash of the password). The user is loaded on every request
+and signed out if they don't exist anymore, have no access or the credentials changed since the sign-in: a reset or a change of the password
+signs out the other sessions of the user. `ResetPasswordControl` with the auto login signs in the current session again.
+
+Two optional interfaces of the user entity:
+
+- `SixtyEightPublishers\User\Common\Entity\AccessRestrictedUserInterface::hasAccess()`, e.g. a deactivated user or a user without a role with access.
+  A user without access can't sign in (`Authenticator::NotApproved`, checked after the password), their sessions are signed out on the next request
+  and they can't request or complete the reset of the password (answered as if the account didn't exist).
+- `SixtyEightPublishers\User\Common\Entity\CredentialsFingerprintInterface::getCredentialsFingerprint()` replaces the default fingerprint,
+  e.g. with a "security stamp" column that changes with the credentials (also the e-mail if it is not the username).
+
+```php
+final class User implements AuthenticationUserInterface, ForgotPasswordUserInterface, AccessRestrictedUserInterface
+{
+    public function hasAccess(): bool
+    {
+        return $this->active && [] !== array_intersect($this->roles, self::ROLES_WITH_ACCESS);
+    }
+}
 ```
 
 ## Rules for contributing
