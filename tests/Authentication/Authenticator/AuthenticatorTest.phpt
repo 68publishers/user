@@ -139,6 +139,10 @@ test('A user that doesn\'t exist or has no password takes the time of a password
 	assertAuthenticationFails(createAuthenticator(new RestrictedUser(NULL), $strategy), 'secret', NetteAuthenticator::InvalidCredential);
 	Assert::same(2, $strategy->hashes);
 
+	# an empty password is an authentication failure too, Nette Passwords can't hash it
+	assertAuthenticationFails(createAuthenticator(NULL, new DefaultPasswordHashStrategy(['cost' => 4])), '', NetteAuthenticator::IdentityNotFound);
+	assertAuthenticationFails(createAuthenticator(new RestrictedUser(NULL), new DefaultPasswordHashStrategy(['cost' => 4])), '', NetteAuthenticator::InvalidCredential);
+
 	# an existing user verifies the hash itself
 	assertAuthenticationFails(createAuthenticator(new RestrictedUser(new Password('secret')), $strategy), 'wrong', NetteAuthenticator::InvalidCredential);
 	Assert::same(2, $strategy->hashes);

@@ -32,7 +32,7 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 			$user = $this->findUser($username);
 		} catch (AuthenticationException $e) {
 			if (self::IdentityNotFound === $e->getCode()) {
-				$this->spendPasswordVerificationTime($password);
+				$this->spendPasswordVerificationTime();
 			}
 
 			throw $e;
@@ -41,7 +41,7 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		$userPassword = $user->getPassword();
 
 		if (NULL === $userPassword) {
-			$this->spendPasswordVerificationTime($password);
+			$this->spendPasswordVerificationTime();
 		}
 
 		if (NULL === $userPassword || !$userPassword->verify($password)) {
@@ -111,8 +111,9 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 	/**
 	 * A user that doesn't exist (or has no password) takes as long as a wrong password, the time doesn't tell whether the account exists.
 	 */
-	private function spendPasswordVerificationTime(string $password): void
+	private function spendPasswordVerificationTime(): void
 	{
-		$this->passwordHashStrategy?->hash($password);
+		# a fixed value, the hash of an empty password throws an exception (Nette Passwords), the time doesn't depend on the value
+		$this->passwordHashStrategy?->hash('dummy password');
 	}
 }

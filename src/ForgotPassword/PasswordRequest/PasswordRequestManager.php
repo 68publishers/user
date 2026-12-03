@@ -121,7 +121,7 @@ class PasswordRequestManager implements PasswordRequestManagerInterface
 	 */
 	public function cancel(PasswordRequestInterface $passwordRequest): void
 	{
-		$transaction = $this->transactionFactory->create(static function (EntityManagerInterface $em, PasswordRequestInterface $passwordRequest) {
+		$transaction = $this->transactionFactory->create(function (EntityManagerInterface $em, PasswordRequestInterface $passwordRequest) {
 			$passwordRequest->getResetDeviceInfo()->fill($this->httpRequest);
 			$passwordRequest->setStatus($passwordRequest::STATUS_CANCELED);
 

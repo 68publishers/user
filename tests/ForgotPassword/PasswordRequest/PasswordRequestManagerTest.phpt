@@ -6,7 +6,9 @@ namespace SixtyEightPublishers\User\Tests\ForgotPassword\PasswordRequest;
 
 use Tester\Assert;
 use ReflectionMethod;
+use Nette\Http\Request;
 use Doctrine\ORM\Events;
+use Nette\Http\UrlScript;
 use Doctrine\DBAL\Types\Type;
 use Doctrine\ORM\Configuration;
 use Doctrine\ORM\EntityManager;
@@ -75,7 +77,7 @@ function createEntityManager(): EntityManager
 /**
  * The manager with a stub of the query (finds the request by its ID).
  */
-function createManager(EntityManager $em): PasswordRequestManager
+function createManager(EntityManager $em, ?Request $httpRequest = NULL): PasswordRequestManager
 {
 	$executableQueryObjectFactory = new class($em) implements ExecutableQueryObjectFactoryInterface {
 		public function __construct(
@@ -123,6 +125,7 @@ function createManager(EntityManager $em): PasswordRequestManager
 		new DefaultPasswordHashStrategy(['cost' => 4]),
 		$executableQueryObjectFactory,
 		$findQueryFactory,
+		$httpRequest,
 	);
 }
 
@@ -175,4 +178,13 @@ test('A request of a user without access is not usable', static function (): voi
 	$user->active = FALSE;
 
 	Assert::exception(static fn () => $manager->findRequest($user->getId(), $request->getId()), PasswordRequestProcessException::class);
+});
+
+test('The cancellation cancels the request and stores the device of the request', static function (): void {
+	[$em, , $request] = createRequest();
+
+	createManager($em, new Request(new UrlScript('http://localhost/'), remoteAddress: '203.0.113.7'))->cancel($request);
+
+	Assert::same(PasswordRequest::STATUS_CANCELED, statusInDatabase($em, $request));
+	Assert::same('203.0.113.7', $request->getResetDeviceInfo()->getIp());
 });
