@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SixtyEightPublishers\User\ForgotPassword\PasswordRequest;
 
 use Nette\SmartObject;
+use Nette\Http\IRequest;
 use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
 use SixtyEightPublishers\User\ForgotPassword\Entity\UserInterface;
@@ -12,6 +13,7 @@ use SixtyEightPublishers\User\ForgotPassword\Entity\PasswordRequest;
 use SixtyEightPublishers\DoctrinePersistence\Badge\NonLoggableErrorBadge;
 use SixtyEightPublishers\DoctrinePersistence\TransactionFactoryInterface;
 use SixtyEightPublishers\DoctrineQueryObjects\ResultSet\ResultSetOptions;
+use SixtyEightPublishers\User\Common\Entity\AccessRestrictedUserInterface;
 use SixtyEightPublishers\DoctrinePersistence\Context\ErrorContextInterface;
 use SixtyEightPublishers\User\ForgotPassword\Entity\PasswordRequestInterface;
 use SixtyEightPublishers\DoctrinePersistence\Context\TransactionContextInterface;
@@ -36,14 +38,19 @@ class PasswordRequestFactory implements PasswordRequestFactoryInterface
 	/** @var \SixtyEightPublishers\User\ForgotPassword\Query\CancelPasswordRequestsByUserQueryObjectFactoryInterface  */
 	private $cancelPasswordRequestsByUserQueryFactory;
 
+	/** @var \Nette\Http\IRequest|NULL */
+	private $httpRequest;
+
 	/**
 	 * @param \SixtyEightPublishers\DoctrinePersistence\TransactionFactoryInterface                                   $transactionFactory
 	 * @param \SixtyEightPublishers\DoctrineQueryObjects\ExecutableQueryObjectFactoryInterface                        $executableQueryObjectFactory
 	 * @param \SixtyEightPublishers\User\ForgotPassword\Query\GetUserByEmailQueryObjectFactoryInterface               $getUserByEmailQueryFactory
 	 * @param \SixtyEightPublishers\User\ForgotPassword\Query\CancelPasswordRequestsByUserQueryObjectFactoryInterface $cancelPasswordRequestsByUserQueryFactory
+	 * @param \Nette\Http\IRequest|NULL                                                                               $httpRequest
 	 */
-	public function __construct(TransactionFactoryInterface $transactionFactory, ExecutableQueryObjectFactoryInterface $executableQueryObjectFactory, GetUserByEmailQueryObjectFactoryInterface $getUserByEmailQueryFactory, CancelPasswordRequestsByUserQueryObjectFactoryInterface $cancelPasswordRequestsByUserQueryFactory)
+	public function __construct(TransactionFactoryInterface $transactionFactory, ExecutableQueryObjectFactoryInterface $executableQueryObjectFactory, GetUserByEmailQueryObjectFactoryInterface $getUserByEmailQueryFactory, CancelPasswordRequestsByUserQueryObjectFactoryInterface $cancelPasswordRequestsByUserQueryFactory, ?IRequest $httpRequest = NULL)
 	{
+		$this->httpRequest = $httpRequest;
 		$this->transactionFactory = $transactionFactory;
 		$this->executableQueryObjectFactory = $executableQueryObjectFactory;
 		$this->getUserByEmailQueryFactory = $getUserByEmailQueryFactory;
@@ -62,7 +69,8 @@ class PasswordRequestFactory implements PasswordRequestFactoryInterface
 				->create($this->getUserByEmailQueryFactory->create($email))
 				->fetchOne();
 
-			if (NULL === $user) {
+			# a user without access is answered like a not registered e-mail
+			if (NULL === $user || ($user instanceof AccessRestrictedUserInterface && !$user->hasAccess())) {
 				$e = PasswordRequestCreationException::notRegisteredEmail($email);
 
 				$context->addBadges(new NonLoggableErrorBadge($e));
@@ -81,7 +89,7 @@ class PasswordRequestFactory implements PasswordRequestFactoryInterface
 				(new ResultSetOptions())->setHydrationMode(AbstractQuery::HYDRATE_SCALAR)
 			)->fetch();
 
-			$request->getRequestDeviceInfo()->fill();
+			$request->getRequestDeviceInfo()->fill($this->httpRequest);
 			$em->persist($request);
 
 			return $request;

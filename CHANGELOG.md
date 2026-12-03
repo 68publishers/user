@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
+### Added
+
+- The optional interface `AccessRestrictedUserInterface` of the user entity (`hasAccess()`, e.g. a deactivated user or a user without a role with access). A user without access can't sign in (`Authenticator::NotApproved`, checked after the password so the response doesn't tell anybody else whether the account exists), the `IdentityHandler` signs out their sessions on the next request (also of the requests that don't run the application, e.g. an API) and `PasswordRequestFactory` / `PasswordRequestManager::findRequest()` answer the reset of the password as if the account didn't exist.
+- The session keeps a fingerprint of the credentials (the username and the hash of the password), `IdentityHandler` signs out a session with another fingerprint: a reset or a change of the password (or of the username) signs out the other sessions of the user. The optional interface `CredentialsFingerprintInterface` of the user entity replaces the default fingerprint (e.g. a "security stamp" column).
+
+### Changed
+
+- Every signed-in user is signed out once after the upgrade, sessions without the fingerprint of the credentials are not accepted (BC break).
+- `DeviceInfo::fill()` accepts `Nette\Http\IRequest` and stores its remote address and `User-Agent`. `PasswordRequestFactory` and `PasswordRequestManager` pass the HTTP request (a new optional constructor argument). Without the request, `REMOTE_ADDR` is stored.
+
+### Security
+
+- `DeviceInfo` stored the IP address from `Client-IP` or `X-Forwarded-For` sent by the client. The remote address of the request is stored now, Nette takes the address of the client from the forwarded headers only behind a trusted proxy (`http: proxy:`).
+- A link to reset the password could be used by concurrent requests more than once. `PasswordRequestManager::reset()` completes the request by a conditional update (`WHERE status = created`) and only the first request sets the password, the other ones end with `PasswordRequestProcessException`.
+- The sign-in of a user that doesn't exist (or has no password) was faster than with a wrong password and told whether the account exists. `Authenticator` hashes the password in that case (a new optional constructor argument `PasswordHashStrategyInterface`, autowired).
+
 ## [0.6.0] - 2026-10-28
 
 ### Added
@@ -127,7 +145,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial commit.
 
-[Unreleased]: https://github.com/68publishers/user/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/68publishers/user/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/68publishers/user/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/68publishers/user/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/68publishers/user/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/68publishers/user/compare/v0.5.0...v0.5.1

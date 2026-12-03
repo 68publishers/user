@@ -11,7 +11,9 @@ use Nette\Security\AuthenticationException;
 use Doctrine\DBAL\Exception as DBALException;
 use Nette\Security\Authenticator as AuthenticatorInterface;
 use SixtyEightPublishers\User\Authentication\Entity\UserInterface;
+use SixtyEightPublishers\User\Common\Entity\AccessRestrictedUserInterface;
 use SixtyEightPublishers\DoctrineQueryObjects\ExecutableQueryObjectFactoryInterface;
+use SixtyEightPublishers\User\Common\PasswordHashStrategy\PasswordHashStrategyInterface;
 use SixtyEightPublishers\User\Authentication\Query\AuthenticatorQueryObjectFactoryInterface;
 
 final class Authenticator implements AuthenticatorInterface, IdentityHandler
@@ -20,18 +22,41 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		private readonly ExecutableQueryObjectFactoryInterface $executableQueryObjectFactory,
 		private readonly AuthenticatorQueryObjectFactoryInterface $authenticatorQueryFactory,
 		private readonly IdentityHandler $identityHandler,
+		private readonly ?PasswordHashStrategyInterface $passwordHashStrategy = NULL,
 	) {
 	}
 
 	public function authenticate(string $username, string $password): IIdentity
 	{
-		$user = $this->findUser($username);
+		try {
+			$user = $this->findUser($username);
+		} catch (AuthenticationException $e) {
+			if (self::IdentityNotFound === $e->getCode()) {
+				$this->spendPasswordVerificationTime($password);
+			}
 
-		if (NULL === $user->getPassword() || !$user->getPassword()->verify($password)) {
+			throw $e;
+		}
+
+		$userPassword = $user->getPassword();
+
+		if (NULL === $userPassword) {
+			$this->spendPasswordVerificationTime($password);
+		}
+
+		if (NULL === $userPassword || !$userPassword->verify($password)) {
 			throw new AuthenticationException(sprintf(
 				'Invalid password for user "%s"',
 				$username
 			), self::InvalidCredential);
+		}
+
+		# after the password, so the response doesn't tell anybody else whether the account exists
+		if ($user instanceof AccessRestrictedUserInterface && !$user->hasAccess()) {
+			throw new AuthenticationException(sprintf(
+				'User "%s" has no access.',
+				$username
+			), self::NotApproved);
 		}
 
 		return $user;
@@ -81,5 +106,13 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		}
 
 		return $user;
+	}
+
+	/**
+	 * A user that doesn't exist (or has no password) takes as long as a wrong password, the time doesn't tell whether the account exists.
+	 */
+	private function spendPasswordVerificationTime(string $password): void
+	{
+		$this->passwordHashStrategy?->hash($password);
 	}
 }

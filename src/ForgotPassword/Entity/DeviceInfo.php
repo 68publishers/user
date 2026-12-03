@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SixtyEightPublishers\User\ForgotPassword\Entity;
 
+use Nette\Http\IRequest;
 use Doctrine\ORM\Mapping as ORM;
 use DeviceDetector\DeviceDetector;
 
@@ -23,14 +24,20 @@ final class DeviceInfo
 	private $userAgent = '';
 
 	/**
+	 * The address of the client is the remote address of the request: Nette takes it from `X-Forwarded-For` (or `Forwarded`)
+	 * only behind a trusted proxy (`http.proxy`). Without the request (e.g. in CLI) `REMOTE_ADDR` is used, headers sent
+	 * by the client (`Client-IP`, `X-Forwarded-For`) never.
+	 *
+	 * @param \Nette\Http\IRequest|NULL $request
+	 *
 	 * @return void
 	 */
-	public function fill(): void
+	public function fill(?IRequest $request = NULL): void
 	{
-		$ip = $_SERVER['HTTP_CLIENT_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
-		$this->ip = trim(explode(',', $ip)[0]); # the first address of X-Forwarded-For is the client
+		$this->ip = NULL !== $request ? (string) $request->getRemoteAddress() : (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+		$userAgent = NULL !== $request ? (string) $request->getHeader('User-Agent') : (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
 
-		$detector = new DeviceDetector($_SERVER['HTTP_USER_AGENT'] ?? '');
+		$detector = new DeviceDetector($userAgent);
 		$detector->parse();
 		$this->os = sprintf(
 			'%s %s %s',
