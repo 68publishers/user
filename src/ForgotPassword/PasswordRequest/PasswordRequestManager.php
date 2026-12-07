@@ -8,6 +8,7 @@ use Nette\SmartObject;
 use Nette\Http\IRequest;
 use Doctrine\ORM\EntityManagerInterface;
 use SixtyEightPublishers\User\Common\DbalType\Password\Password;
+use SixtyEightPublishers\DoctrinePersistence\Badge\NonLoggableErrorBadge;
 use SixtyEightPublishers\DoctrinePersistence\TransactionFactoryInterface;
 use SixtyEightPublishers\User\Common\Entity\AccessRestrictedUserInterface;
 use SixtyEightPublishers\DoctrinePersistence\Context\ErrorContextInterface;
@@ -103,9 +104,14 @@ class PasswordRequestManager implements PasswordRequestManagerInterface
 		$transaction->error(static function (ErrorContextInterface $context) use ($passwordRequest) {
 			$e = $context->getError();
 
-			if (!$e instanceof PasswordRequestProcessException) {
-				throw new PasswordRequestProcessException($passwordRequest->getUser()->getId(), $passwordRequest->getId(), $e->getMessage(), 0, $e);
+			# the link was already used (e.g. a double submit), an expected outcome that is not logged as an error
+			if ($e instanceof PasswordRequestProcessException) {
+				$context->addBadges(new NonLoggableErrorBadge($e));
+
+				return;
 			}
+
+			throw new PasswordRequestProcessException($passwordRequest->getUser()->getId(), $passwordRequest->getId(), $e->getMessage(), 0, $e);
 		});
 
 		$transaction->withArguments([

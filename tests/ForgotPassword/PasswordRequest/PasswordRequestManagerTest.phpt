@@ -9,6 +9,7 @@ use ReflectionMethod;
 use Nette\Http\Request;
 use Doctrine\ORM\Events;
 use Nette\Http\UrlScript;
+use Psr\Log\AbstractLogger;
 use Doctrine\DBAL\Types\Type;
 use Doctrine\ORM\Configuration;
 use Doctrine\ORM\EntityManager;
@@ -35,6 +36,7 @@ use SixtyEightPublishers\User\ForgotPassword\PasswordRequest\PasswordRequestMana
 use SixtyEightPublishers\User\Common\PasswordHashStrategy\DefaultPasswordHashStrategy;
 use SixtyEightPublishers\User\ForgotPassword\Exception\PasswordRequestProcessException;
 use SixtyEightPublishers\User\ForgotPassword\Query\FindPasswordRequestByIdsQueryObject;
+use SixtyEightPublishers\DoctrinePersistence\TransactionExtender\ErrorLogTransactionExtender;
 use SixtyEightPublishers\User\ForgotPassword\Query\FindPasswordRequestByIdsQueryObjectFactoryInterface;
 
 require __DIR__ . '/../../bootstrap.php';
@@ -74,10 +76,20 @@ function createEntityManager(): EntityManager
 	return $em;
 }
 
+final class ArrayLogger extends AbstractLogger
+{
+	public array $records = [];
+
+	public function log($level, $message, array $context = []): void
+	{
+		$this->records[] = [$level, (string) $message];
+	}
+}
+
 /**
- * The manager with a stub of the query (finds the request by its ID).
+ * The manager with a stub of the query (finds the request by its ID) and the error log of transactions.
  */
-function createManager(EntityManager $em, ?Request $httpRequest = NULL): PasswordRequestManager
+function createManager(EntityManager $em, ?Request $httpRequest = NULL, ?ArrayLogger $logger = NULL): PasswordRequestManager
 {
 	$executableQueryObjectFactory = new class($em) implements ExecutableQueryObjectFactoryInterface {
 		public function __construct(
@@ -120,8 +132,11 @@ function createManager(EntityManager $em, ?Request $httpRequest = NULL): Passwor
 		}
 	};
 
+	$transactionFactory = new TransactionFactory($em, new FinallyCallbackQueueInvoker(), new TransactionTracker());
+	$transactionFactory->addTransactionExtender(new ErrorLogTransactionExtender($logger ?? new ArrayLogger()));
+
 	return new PasswordRequestManager(
-		new TransactionFactory($em, new FinallyCallbackQueueInvoker(), new TransactionTracker()),
+		$transactionFactory,
 		new DefaultPasswordHashStrategy(['cost' => 4]),
 		$executableQueryObjectFactory,
 		$findQueryFactory,
@@ -160,13 +175,27 @@ test('The reset completes the request and sets the password', static function ()
 
 test('A request completed meanwhile by a concurrent reset is not completed again', static function (): void {
 	[$em, $user, $request] = createRequest();
-	$manager = createManager($em);
+	$manager = createManager($em, logger: $logger = new ArrayLogger());
 
 	# another request with the same link completed it after this one loaded it
 	$em->getConnection()->executeStatement('UPDATE password_request SET status = ? WHERE id = ?', [PasswordRequest::STATUS_COMPLETED, (string) $request->getId()]);
 
 	Assert::exception(static fn () => $manager->reset($request, 'attacker-password'), PasswordRequestProcessException::class);
 	Assert::null($user->password);
+
+	# a link used a second time is an expected outcome, not an error
+	Assert::same([], $logger->records);
+});
+
+test('An unexpected error of the reset is still logged', static function (): void {
+	[$em, , $request] = createRequest();
+	$manager = createManager($em, logger: $logger = new ArrayLogger());
+
+	$em->getConnection()->executeStatement('DROP TABLE password_request');
+
+	Assert::exception(static fn () => $manager->reset($request, 'new-password'), PasswordRequestProcessException::class);
+	Assert::count(1, $logger->records);
+	Assert::same('error', $logger->records[0][0]);
 });
 
 test('A request of a user without access is not usable', static function (): void {

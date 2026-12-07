@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-08
+
+### Fixed
+
+- A long `User-Agent` (or a long version of the OS in it) no longer breaks saving a password request. `DeviceInfo::fill()` cuts the IP address, the OS and the user agent to the lengths of their columns (the new constants `DeviceInfo::IP_LENGTH`, `OS_LENGTH` and `USER_AGENT_LENGTH`) by characters, replaces invalid UTF-8 and removes control characters.
+- A reset link used a second time (e.g. a double submit) is no longer logged as an error. `PasswordRequestManager::reset()` marks its `PasswordRequestProcessException` as not loggable (`NonLoggableErrorBadge`), other errors of the reset are logged as before.
+
+### Changed
+
+- The package requires `ext-mbstring` (or `symfony/polyfill-mbstring`).
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
@@ -145,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial commit.
 
-[Unreleased]: https://github.com/68publishers/user/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/68publishers/user/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/68publishers/user/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/68publishers/user/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/68publishers/user/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/68publishers/user/compare/v0.5.1...v0.5.2

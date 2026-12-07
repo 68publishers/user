@@ -25,6 +25,23 @@ function fill(array $server): DeviceInfo
 	return $deviceInfo;
 }
 
+function assertFits(DeviceInfo $deviceInfo): void
+{
+	foreach ([[$deviceInfo->getIp(), DeviceInfo::IP_LENGTH], [$deviceInfo->getOs(), DeviceInfo::OS_LENGTH], [$deviceInfo->getUserAgent(), DeviceInfo::USER_AGENT_LENGTH]] as [$value, $length]) {
+		Assert::true(mb_check_encoding($value, 'UTF-8'));
+		Assert::true(mb_strlen($value, 'UTF-8') <= $length);
+		Assert::same(0, preg_match('/\p{Cc}/u', $value));
+	}
+}
+
+function fillRequest(string $userAgent, string $remoteAddress = '127.0.0.1'): DeviceInfo
+{
+	$deviceInfo = new DeviceInfo();
+	$deviceInfo->fill(new Request(new UrlScript('http://localhost/'), headers: ['User-Agent' => $userAgent], remoteAddress: $remoteAddress));
+
+	return $deviceInfo;
+}
+
 test('Without a User-Agent and a remote address (CLI)', static function (): void {
 	$deviceInfo = fill([]);
 
@@ -69,4 +86,64 @@ test('Every call detects the current User-Agent', static function (): void {
 	Assert::contains('Chrome', $chrome->getUserAgent());
 	Assert::contains('Safari', $safari->getUserAgent());
 	Assert::contains('iOS', $safari->getOs());
+});
+
+test('The column lengths of the mapping are the constants', static function (): void {
+	$lengths = [];
+
+	foreach ((new \ReflectionClass(DeviceInfo::class))->getProperties() as $property) {
+		$lengths[$property->getName()] = $property->getAttributes(\Doctrine\ORM\Mapping\Column::class)[0]->newInstance()->length;
+	}
+
+	Assert::same(['ip' => DeviceInfo::IP_LENGTH, 'os' => DeviceInfo::OS_LENGTH, 'userAgent' => DeviceInfo::USER_AGENT_LENGTH], $lengths);
+	Assert::same([45, 100, 100], [DeviceInfo::IP_LENGTH, DeviceInfo::OS_LENGTH, DeviceInfo::USER_AGENT_LENGTH]);
+});
+
+test('A long User-Agent is cut to the length of the column', static function (): void {
+	# the client version is taken from the User-Agent as it is
+	$deviceInfo = fillRequest('Mozilla/5.0 (X11; Linux x86_64) Chrome/' . str_repeat('1', 5000));
+
+	assertFits($deviceInfo);
+	Assert::same(DeviceInfo::USER_AGENT_LENGTH, mb_strlen($deviceInfo->getUserAgent()));
+	Assert::same('browser - Chrome 111', substr($deviceInfo->getUserAgent(), 0, 20));
+});
+
+test('A long version of the OS is cut to the length of the column', static function (): void {
+	foreach ([
+		'Mozilla/5.0 (Linux; Android 1' . str_repeat('1', 300) . '; K) Chrome/120.0 Mobile Safari/537.36',
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 17_' . str_repeat('1', 300) . ' like Mac OS X) Version/17.1 Mobile/15E148 Safari/604.1',
+	] as $userAgent) {
+		$deviceInfo = fillRequest($userAgent);
+
+		assertFits($deviceInfo);
+		Assert::same(DeviceInfo::OS_LENGTH, mb_strlen($deviceInfo->getOs()));
+	}
+});
+
+test('A long address is cut to the length of the column', static function (): void {
+	$deviceInfo = fillRequest(CHROME_ON_LINUX, str_repeat('a', 500));
+
+	assertFits($deviceInfo);
+	Assert::same(str_repeat('a', DeviceInfo::IP_LENGTH), $deviceInfo->getIp());
+
+	$deviceInfo = fill(['REMOTE_ADDR' => str_repeat('b', 500), 'HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/' . str_repeat('1', 5000)]);
+
+	assertFits($deviceInfo);
+	Assert::same(str_repeat('b', DeviceInfo::IP_LENGTH), $deviceInfo->getIp());
+	Assert::same(DeviceInfo::USER_AGENT_LENGTH, mb_strlen($deviceInfo->getUserAgent()));
+});
+
+test('Multibyte characters are cut by characters, not bytes', static function (): void {
+	# the address goes through as it is (DeviceDetector keeps only known names and versions)
+	$deviceInfo = fillRequest(str_repeat('Příliš žluťoučký kůň 😀', 20), str_repeat('ž😀', 40));
+
+	assertFits($deviceInfo);
+	Assert::same(str_repeat('ž😀', 22) . 'ž', $deviceInfo->getIp());
+});
+
+test('Invalid UTF-8 and control characters are not stored', static function (): void {
+	$deviceInfo = fillRequest("Mozilla/5.0 \x01\x1B\xC3\x28\xFF Chrome/1\x00", "1.2.3.4\xC3\x28\xFF\x00\x01\n\x7F\u{85}ž" . str_repeat('9', 100));
+
+	assertFits($deviceInfo);
+	Assert::same('1.2.3.4?(?ž' . str_repeat('9', 34), $deviceInfo->getIp());
 });
