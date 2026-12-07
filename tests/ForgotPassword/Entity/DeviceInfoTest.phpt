@@ -145,5 +145,7 @@ test('Invalid UTF-8 and control characters are not stored', static function (): 
 	$deviceInfo = fillRequest("Mozilla/5.0 \x01\x1B\xC3\x28\xFF Chrome/1\x00", "1.2.3.4\xC3\x28\xFF\x00\x01\n\x7F\u{85}ž" . str_repeat('9', 100));
 
 	assertFits($deviceInfo);
-	Assert::same('1.2.3.4?(?ž' . str_repeat('9', 34), $deviceInfo->getIp());
+	# invalid bytes are replaced (mbstring) or removed (symfony/polyfill-mbstring), the valid characters stay
+	Assert::match('~^1\.2\.3\.4[^ž]*ž9+$~u', $deviceInfo->getIp());
+	Assert::same(DeviceInfo::IP_LENGTH, mb_strlen($deviceInfo->getIp()));
 });
