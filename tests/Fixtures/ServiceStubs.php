@@ -7,6 +7,7 @@ namespace SixtyEightPublishers\User\Tests\Fixtures;
 use LogicException;
 use Doctrine\ORM\EntityManagerInterface;
 use Contributte\Mailing\IMailBuilderFactory;
+use Doctrine\ORM\Decorator\EntityManagerDecorator;
 use SixtyEightPublishers\DoctrineQueryObjects\QueryObjectInterface;
 use SixtyEightPublishers\DoctrinePersistence\TransactionFactoryInterface;
 use SixtyEightPublishers\DoctrineQueryObjects\ExecutableQueryObjectInterface;
@@ -20,7 +21,11 @@ final class ServiceStubs
 {
 	public static function entityManager(): EntityManagerInterface
 	{
-		throw new LogicException('Not implemented.');
+		return new class extends EntityManagerDecorator {
+			public function __construct()
+			{
+			}
+		};
 	}
 
 	public static function transactionFactory(): TransactionFactoryInterface

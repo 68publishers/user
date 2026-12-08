@@ -8,6 +8,8 @@ use Throwable;
 use Nette\Security\User;
 use Nette\Application\UI\Form;
 use Nette\Application\UI\Control;
+use Nette\Security\Authenticator;
+use Nette\Security\AuthenticationException;
 use SixtyEightPublishers\User\Common\Logger\LoggerInterface;
 use SixtyEightPublishers\TranslationBridge\TranslatorAwareTrait;
 use SixtyEightPublishers\TranslationBridge\TranslatorAwareInterface;
@@ -124,7 +126,6 @@ class ResetPasswordControl extends Control implements TranslatorAwareInterface
 	 * @param \Nette\Application\UI\Form $form
 	 *
 	 * @return void
-	 * @throws \Nette\Security\AuthenticationException
 	 */
 	public function processForm(Form $form): void
 	{
@@ -146,7 +147,23 @@ class ResetPasswordControl extends Control implements TranslatorAwareInterface
 			}
 
 			if ($this->autoLogin) {
-				$this->user->login($request->getUser()->getUsername(), $password);
+				# the password is already reset, a user that can't sign in (e.g. the sign-in by password is disabled) signs in later
+				try {
+					$this->user->login($request->getUser()->getUsername(), $password);
+				} catch (AuthenticationException $e) {
+					$message = sprintf(
+						'User %s was not signed in after the reset of the password: %s',
+						$request->getUser()->getEmail(),
+						$e->getMessage()
+					);
+
+					# a user that can't sign in is expected, another failure (e.g. of the database) is an error
+					if (in_array($e->getCode(), [Authenticator::IdentityNotFound, Authenticator::NotApproved], TRUE)) {
+						$this->logger->info($message);
+					} else {
+						$this->logger->error($message);
+					}
+				}
 			}
 
 			$this->onSuccess($this->passwordRequest);

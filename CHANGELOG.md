@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Passwords hashed with an outdated cost (or algorithm) are rehashed after a successful sign-in. `Authenticator` updates only the password column (`UserMapping::FIELD_PASSWORD`) of a user entity that implements `PasswordAssignerInterface`, and only if the stored hash didn't change meanwhile. It gets the new optional (autowired) dependencies `EntityManagerInterface`, `UserMapping` and `LoggerInterface`, without them nothing is rehashed. The session of the sign-in keeps a valid fingerprint of the credentials, other sessions of the user are signed out once after the rehash if the fingerprint contains the hash (the default one does). A failure of the update is logged and doesn't stop the sign-in.
+- A wrong password of a user whose hash has an outdated cost takes at least as long as the verification of a hash with the current cost.
+
+### Fixed
+
+- A stored hash with an outdated cost is not hashed again when written (e.g. the loaded `Password` set to the entity again), the password stays usable. `Password` and `PasswordType` hash only a value that is not a bcrypt or argon2 hash in its full format recognized by PHP (`password_get_info()`) and that the strategy wants to hash (`needRehash()`), a password in plain text (also one with just the prefix of a hash, e.g. `$argon2id$...`) is hashed as before.
+- A failed automatic sign-in after a password reset doesn't fail the reset. `ResetPasswordControl` (with `setAutoLogin(TRUE)`) logs the `AuthenticationException` (as info for a user that is not found or not approved, otherwise as error) and calls `onSuccess` without signing the user in (e.g. a user that can't sign in with a password).
+
 ## [0.7.1] - 2026-12-08
 
 ### Fixed

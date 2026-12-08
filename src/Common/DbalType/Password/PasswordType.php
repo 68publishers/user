@@ -63,10 +63,9 @@ final class PasswordType extends StringType implements ContainerAwareTypeInterfa
 			$value = $value->getValue();
 		}
 
-		$passwordHashStrategy = self::getPasswordHashStrategy();
-
-		if (NULL !== $value && $passwordHashStrategy->needRehash($value)) {
-			$value = self::$passwordHashStrategy->hash($value);
+		# the same rule as a new password: a password in plain text is hashed, a hash is stored as it is
+		if (NULL !== $value) {
+			$value = (new Password($value))->getValue();
 		}
 
 		return parent::convertToDatabaseValue($value, $platform);
