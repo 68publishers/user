@@ -127,7 +127,8 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 
 	/**
 	 * A hash with another cost than the current one (e.g. of an older default) is replaced after a successful sign-in.
-	 * A failure is logged only, it doesn't stop the sign-in.
+	 * The rehash needs the entity manager and the mapping, the logger only logs a failure (without it the failure is not logged).
+	 * A failure doesn't stop the sign-in.
 	 */
 	private function rehashPassword(UserInterface $user, PasswordInterface $userPassword, string $password): void
 	{
@@ -172,6 +173,11 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 
 		# the session gets the fingerprint of the stored hash (IdentityHandler), otherwise the next request would sign it out
 		$user->setPassword(new Password($hash, FALSE));
+
+		# the hash is stored already: a later flush doesn't write it again (e.g. over a password changed meanwhile), other changes of the entity are kept
+		if ($this->em->contains($user)) {
+			$this->em->getUnitOfWork()->setOriginalEntityProperty(spl_object_id($user), $passwordField, $metadata->getFieldValue($user, $passwordField));
+		}
 	}
 
 	/**

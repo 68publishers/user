@@ -111,6 +111,11 @@ class PersistedUser implements AuthenticationUserInterface, PasswordAssignerInte
 		return $this->username;
 	}
 
+	public function setUsername(string $username): void
+	{
+		$this->username = $username;
+	}
+
 	public function getPassword(): ?PasswordInterface
 	{
 		return $this->password;
@@ -400,6 +405,38 @@ test('A concurrent sign-in that rehashed the password meanwhile keeps the finger
 	$stored = $handler->sleepIdentity($user);
 	$em->clear();
 	Assert::type(PersistedUser::class, $handler->wakeupIdentity($stored));
+
+	PasswordType::setPasswordHashStrategy(new DefaultPasswordHashStrategy(['cost' => 4]));
+});
+
+test('A flush after the rehash doesn\'t overwrite a password changed meanwhile, other changes of the user are written', static function (): void {
+	PasswordType::setPasswordHashStrategy($strategy = new DefaultPasswordHashStrategy(['cost' => 5]));
+
+	# the update of the rehash changed the row; the row was rehashed by a concurrent sign-in
+	foreach ([FALSE, TRUE] as $concurrent) {
+		[$em, $user] = createPersistedUser(password_hash('secret', PASSWORD_BCRYPT, ['cost' => 4]));
+
+		if ($concurrent) {
+			$em->getConnection()->executeStatement('UPDATE "user" SET password = ?', [password_hash('secret', PASSWORD_BCRYPT, ['cost' => 5])]);
+		}
+
+		Assert::same($user, createAuthenticator($user, $strategy, $em)->authenticate('john', 'secret'));
+
+		# another request resets the password after the sign-in, this one flushes later
+		$em->getConnection()->executeStatement('UPDATE "user" SET password = ?', [$reset = password_hash('another', PASSWORD_BCRYPT, ['cost' => 5])]);
+		$user->setUsername('jane');
+		$em->flush();
+
+		Assert::same($reset, hashInDatabase($em), $concurrent ? 'concurrent' : 'updated');
+		Assert::same('jane', $em->getConnection()->fetchOne('SELECT username FROM "user"'));
+	}
+
+	# a user that is not managed by the entity manager is rehashed without an entry in its unit of work
+	[$em, $user] = createPersistedUser(password_hash('secret', PASSWORD_BCRYPT, ['cost' => 4]));
+	$em->clear();
+	Assert::same($user, createAuthenticator($user, $strategy, $em)->authenticate('john', 'secret'));
+	Assert::match('$2y$05$%a%', hashInDatabase($em));
+	Assert::same([], $em->getUnitOfWork()->getOriginalEntityData($user));
 
 	PasswordType::setPasswordHashStrategy(new DefaultPasswordHashStrategy(['cost' => 4]));
 });
