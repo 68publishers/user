@@ -20,6 +20,7 @@ use SixtyEightPublishers\User\ForgotPassword\Entity\PasswordRequest;
 use SixtyEightPublishers\User\Authentication\Csrf\CsrfTokenFactoryInterface;
 use SixtyEightPublishers\User\Common\PasswordHashStrategy\PasswordHashStrategyInterface;
 use SixtyEightPublishers\User\Authentication\Control\SignIn\SignInControlFactoryInterface;
+use SixtyEightPublishers\User\Authentication\Authenticator\Authenticator as UserAuthenticator;
 use SixtyEightPublishers\User\ForgotPassword\Control\ResetPassword\ResetPasswordControlFactoryInterface;
 use SixtyEightPublishers\User\ForgotPassword\Control\ForgotPassword\ForgotPasswordControlFactoryInterface;
 
@@ -56,6 +57,16 @@ test('Container with a typical application configuration', static function (): v
 
 	# set in the container's initialization
 	Assert::same('2 hours', (new ReflectionProperty(PasswordRequest::class, 'expiration'))->getValue());
+});
+
+test('The authenticator gets the services for the rehash of passwords', static function (): void {
+	$authenticator = createContainer()->getService('user.authentication.authenticator');
+	Assert::type(UserAuthenticator::class, $authenticator);
+
+	# autowired optional dependencies, without them the authenticator doesn't rehash
+	foreach ((fn () => [$this->passwordHashStrategy, $this->em, $this->userMapping, $this->logger])->call($authenticator) as $service) {
+		Assert::notNull($service);
+	}
 });
 
 test('Passwords are hashed with the configured strategy', static function (): void {

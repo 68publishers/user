@@ -4,14 +4,21 @@ declare(strict_types=1);
 
 namespace SixtyEightPublishers\User\Authentication\Authenticator;
 
+use Throwable;
 use Nette\Security\IIdentity;
 use Nette\Security\IdentityHandler;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\NonUniqueResultException;
 use Nette\Security\AuthenticationException;
 use Doctrine\DBAL\Exception as DBALException;
+use SixtyEightPublishers\User\Common\UserMapping;
 use Nette\Security\Authenticator as AuthenticatorInterface;
+use SixtyEightPublishers\User\Common\Logger\LoggerInterface;
+use SixtyEightPublishers\User\Common\DbalType\Password\Password;
 use SixtyEightPublishers\User\Authentication\Entity\UserInterface;
+use SixtyEightPublishers\User\Common\DbalType\Password\PasswordInterface;
 use SixtyEightPublishers\User\Common\Entity\AccessRestrictedUserInterface;
+use SixtyEightPublishers\User\Common\Entity\Assigner\PasswordAssignerInterface;
 use SixtyEightPublishers\DoctrineQueryObjects\ExecutableQueryObjectFactoryInterface;
 use SixtyEightPublishers\User\Common\PasswordHashStrategy\PasswordHashStrategyInterface;
 use SixtyEightPublishers\User\Authentication\Query\AuthenticatorQueryObjectFactoryInterface;
@@ -23,6 +30,9 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		private readonly AuthenticatorQueryObjectFactoryInterface $authenticatorQueryFactory,
 		private readonly IdentityHandler $identityHandler,
 		private readonly ?PasswordHashStrategyInterface $passwordHashStrategy = NULL,
+		private readonly ?EntityManagerInterface $em = NULL,
+		private readonly ?UserMapping $userMapping = NULL,
+		private readonly ?LoggerInterface $logger = NULL,
 	) {
 	}
 
@@ -45,6 +55,11 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		}
 
 		if (NULL === $userPassword || !$userPassword->verify($password)) {
+			# a hash with another cost (e.g. of an older default) takes another time to verify, the failure takes at least the time of the current cost
+			if (NULL !== $userPassword && TRUE === $this->passwordHashStrategy?->needRehash($userPassword->getValue())) {
+				$this->spendPasswordVerificationTime();
+			}
+
 			throw new AuthenticationException(sprintf(
 				'Invalid password for user "%s"',
 				$username
@@ -58,6 +73,8 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 				$username
 			), self::NotApproved);
 		}
+
+		$this->rehashPassword($user, $userPassword, $password);
 
 		return $user;
 	}
@@ -106,6 +123,55 @@ final class Authenticator implements AuthenticatorInterface, IdentityHandler
 		}
 
 		return $user;
+	}
+
+	/**
+	 * A hash with another cost than the current one (e.g. of an older default) is replaced after a successful sign-in.
+	 * A failure is logged only, it doesn't stop the sign-in.
+	 */
+	private function rehashPassword(UserInterface $user, PasswordInterface $userPassword, string $password): void
+	{
+		if (NULL === $this->passwordHashStrategy || NULL === $this->em || NULL === $this->userMapping || !$user instanceof PasswordAssignerInterface || !$this->passwordHashStrategy->needRehash($userPassword->getValue())) {
+			return;
+		}
+
+		try {
+			$hash = $this->passwordHashStrategy->hash($password);
+			$metadata = $this->em->getClassMetadata($user::class);
+			$idField = $metadata->getSingleIdentifierFieldName();
+			$passwordField = $this->userMapping[UserMapping::FIELD_PASSWORD];
+
+			# an update of the column only: doesn't flush other changes, a failure doesn't close the entity manager and a password changed meanwhile is kept
+			$changed = $this->em->createQuery(sprintf('UPDATE %s u SET u.%s = :hash WHERE u.%s = :id AND u.%s = :current', $metadata->getName(), $passwordField, $idField, $passwordField))
+				->setParameter('hash', $hash)
+				->setParameter('current', $userPassword->getValue())
+				->setParameter('id', $user->getId(), $metadata->getTypeOfField($idField))
+				->execute();
+
+			# another request (e.g. a concurrent sign-in) changed the hash meanwhile, the session gets the fingerprint of the stored one if the password matches it
+			if (1 !== $changed) {
+				# the column only, a refresh of the entity would drop other changes of it; the scalar is a PasswordInterface (the type of the field) or a string
+				$hash = (string) ($this->em->createQuery(sprintf('SELECT u.%s AS hash FROM %s u WHERE u.%s = :id', $passwordField, $metadata->getName(), $idField))
+					->setParameter('id', $user->getId(), $metadata->getTypeOfField($idField))
+					->getScalarResult()[0]['hash'] ?? '');
+
+				if ('' === $hash || !$this->passwordHashStrategy->verify($password, $hash)) {
+					return;
+				}
+			}
+		} catch (Throwable $e) {
+			# the message of the cause only: the trace has the password in its arguments, a message of DBAL 2 the parameters of the query (hashes)
+			while (NULL !== $e->getPrevious()) {
+				$e = $e->getPrevious();
+			}
+
+			$this->logger?->error(sprintf('The password of the user "%s" was not rehashed: %s: %s', $user->getId(), $e::class, $e->getMessage()));
+
+			return;
+		}
+
+		# the session gets the fingerprint of the stored hash (IdentityHandler), otherwise the next request would sign it out
+		$user->setPassword(new Password($hash, FALSE));
 	}
 
 	/**
