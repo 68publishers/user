@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Passwords hashed with an outdated cost (or algorithm) are rehashed after a successful sign-in. `Authenticator` updates only the password column (`UserMapping::FIELD_PASSWORD`) of a user entity that implements `PasswordAssignerInterface`, and only if the stored hash didn't change meanwhile. It gets the new optional (autowired) dependencies `EntityManagerInterface`, `UserMapping` and `LoggerInterface`, without them nothing is rehashed. The session of the sign-in keeps a valid fingerprint of the credentials, other sessions of the user are signed out once after the rehash if the fingerprint contains the hash (the default one does). A failure of the update is logged and doesn't stop the sign-in.
+- Passwords hashed with an outdated cost (or algorithm) are rehashed after a successful sign-in. `Authenticator` updates only the password column (`UserMapping::FIELD_PASSWORD`) of a user entity that implements `PasswordAssignerInterface`, and only if the stored hash didn't change meanwhile. It gets the new optional (autowired) dependencies `EntityManagerInterface`, `UserMapping` and `LoggerInterface`. The rehash needs the entity manager and the mapping, without them nothing is rehashed; the logger only logs a failure of the update, without it the failure is not logged. The session of the sign-in keeps a valid fingerprint of the credentials, other sessions of the user are signed out once after the rehash if the fingerprint contains the hash (the default one does). A failure of the update doesn't stop the sign-in.
 - A wrong password of a user whose hash has an outdated cost takes at least as long as the verification of a hash with the current cost.
 
 ### Fixed
